@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Demo Tracker — Terminal & Protected Results</title>
+  <style>
+    /* ---------- Reset ---------- */
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html,body { height: 100%; }
+    body {
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+      background: linear-gradient(180deg,#0f1724 0%, #071028 100%);
+      color: #e6eef8;
+      -webkit-font-smoothing:antialiased;
+      -moz-osx-font-smoothing:grayscale;
+      padding-top: 72px; /* reserve header */
+    }
+
+    /* ---------- Header (sticky) ---------- */
+    header.main-header {
+      position: fixed; top: 0; left: 0; right: 0; height: 72px;
+      background: rgba(5,10,20,0.85); backdrop-filter: blur(6px);
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 18px; z-index: 1000;
+    }
+    .logo { display:flex; gap:12px; align-items:center; }
+    .logo img { height: 44px; width: auto; display:block; }
+    .site-title { font-weight:700; font-size:16px; color:#a9d2ff; }
+
+    .controls { display:flex; align-items:center; gap:14px; }
+    .switch { position:relative; width:54px; height:30px; display:inline-block; }
+    .switch input { opacity:0; width:0; height:0; }
+    .slider { position:absolute; cursor:pointer; inset:0; background:#28313a; border-radius:34px; transition:.25s; }
+    .slider::before { content:""; position:absolute; left:4px; top:4px; width:22px; height:22px; background:white; border-radius:50%; transition:.25s; }
+    input:checked + .slider { background: linear-gradient(90deg,#00b894,#00d2a9); }
+    input:checked + .slider::before { transform:translateX(24px); }
+
+    /* Main container */
+    .container { max-width:1100px; margin:20px auto; padding:20px; display:grid; gap:20px; }
+
+    .card {
+      background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+      border: 1px solid rgba(255,255,255,0.03); padding:18px; border-radius:12px;
+      box-shadow: 0 6px 20px rgba(2,6,23,0.6);
+    }
+
+    form.row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+    .field { display:flex; flex-direction:column; gap:8px; min-width:0; }
+    label { font-size:13px; color:#98b3d9; }
+    select,input[type="tel"] {
+      padding:10px 12px; border-radius:8px; border:1px solid rgba(255,255,255,0.04);
+      background: rgba(255,255,255,0.02); color: #e7f0ff; font-size:15px; outline:none;
+    }
+    input[disabled], button[disabled] { opacity:0.45; cursor:not-allowed; }
+    .hint { font-size:12px; color:#7e99c3; }
+
+    .btn {
+      background: linear-gradient(90deg,#1766ff,#7a5cff); color:white; padding:10px 16px; border-radius:10px; border:none; cursor:pointer; font-weight:600;
+      box-shadow: 0 6px 18px rgba(30,80,250,0.12);
+    }
+    .btn.ghost { background:transparent; border:1px solid rgba(255,255,255,0.06); color:#bfe6ff; padding:8px 12px; border-radius:8px; }
+
+    .grid { display:grid; grid-template-columns: repeat(auto-fit,minmax(120px,1fr)); gap:12px; }
+    .grid .menu {
+      padding:12px; border-radius:10px; text-align:center; background: rgba(255,255,255,0.02);
+      border:1px solid rgba(255,255,255,0.02); cursor:pointer; transition: transform .12s, box-shadow .12s;
+    }
+    .grid .menu:hover { transform: translateY(-6px); box-shadow:0 10px 30px rgba(0,0,0,0.5); }
+    .menu .icon { font-size:20px; margin-bottom:8px; color:#9cc6ff; }
+    .menu .title { color:#dfefff; font-weight:600; font-size:14px; }
+
+    /* Terminal modal */
+    .overlay { position:fixed; inset:0; background: linear-gradient(180deg, rgba(0,0,0,0.55), rgba(0,0,0,0.75)); display:none; align-items:center; justify-content:center; z-index:1500; }
+    .overlay.show { display:flex; }
+    .terminal {
+      width: min(920px,95%); max-height:80vh; background:#071018; border-radius:12px; padding:18px; box-shadow: 0 30px 80px rgba(0,0,0,0.6); display:flex; flex-direction:column; gap:12px;
+    }
+    .topbar { display:flex; gap:8px; align-items:center; }
+    .dot { width:12px;height:12px;border-radius:50%; }
+    .dot.red{background:#ff5f56;} .dot.yellow{background:#ffbd2e;} .dot.green{background:#28c840;}
+    .term-window { background:#02040a; color:#9ffea4; padding:12px; border-radius:8px; font-family: "Courier New", monospace; font-size:13px; overflow:auto; height:360px; border:1px solid rgba(255,255,255,0.02); }
+    .term-line { white-space:pre-wrap; margin-bottom:6px; opacity:0.95; }
+    .term-line.note { color:#9fb7ff; }
+
+    .progress-wrap { display:flex; gap:10px; align-items:center; }
+    .progress { flex:1; background: rgba(255,255,255,0.03); height:12px; border-radius:8px; overflow:hidden; border:1px solid rgba(255,255,255,0.02); }
+    .progress .bar { height:100%; width:0%; background: linear-gradient(90deg,#00ff9e,#00d2ff); transition:width .3s; }
+    .term-actions { display:flex; gap:8px; justify-content:flex-end; }
+
+    /* Result card (blurred) */
+    .result-card { margin-top:8px; padding:14px; border-radius:12px; position:relative; background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border:1px solid rgba(255,255,255,0.03); overflow:hidden; }
+    .result-blur { filter: blur(4px) saturate(0.9); opacity:0.95; pointer-events:none; transition:filter .4s; }
+    .result-card .inner { display:grid; gap:12px; grid-template-columns:1fr 320px; }
+    .result-item { background: rgba(0,0,0,0.14); padding:10px; border-radius:10px; border:1px solid rgba(255,255,255,0.02); }
+    .label { font-size:12px; color:#8fb8ff; margin-bottom:6px; }
+
+    .message { display:flex; gap:8px; align-items:flex-start; }
+    .msg-thumb { width:56px;height:56px;border-radius:8px; background:#062036; display:flex;align-items:center;justify-content:center;color:#9ee6ff;font-weight:700; }
+    .msg-body p { font-size:14px; color:#eaffff; margin-bottom:6px; }
+    .time { font-size:12px; color:#a3c0e6; }
+
+    /* popup modal (generic) */
+    .popup { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); min-width:300px; max-width:93%; background:#071323; color:#e6f3ff; padding:16px; border-radius:12px; border:1px solid rgba(255,255,255,0.03); z-index:1600; display:none; box-shadow: 0 30px 90px rgba(0,0,0,0.7); }
+    .popup.show { display:block; }
+    .popup h3 { margin-bottom:8px; }
+    .popup .close { position:absolute; right:10px; top:8px; background:transparent; border:none; color:#9fc7ff; font-weight:700; cursor:pointer; }
+
+    /* bottom navbar */
+    nav.bottom-nav {
+      position:fixed; bottom:14px; left:50%; transform:translateX(-50%); width:min(980px,96%);
+      background:rgba(2,8,20,0.8); border-radius:14px; padding:8px; display:flex; gap:8px; justify-content:center; z-index:1000;
+      border:1px solid rgba(255,255,255,0.03); box-shadow: 0 10px 40px rgba(0,0,0,0.6);
+    }
+    .bottom-nav button { background:transparent; color:#bfe6ff; border:none; padding:10px 14px; border-radius:10px; cursor:pointer; font-weight:600; }
+    .bottom-nav button:hover { background: rgba(255,255,255,0.02); }
+
+    @media (max-width:900px){
+      .result-card .inner { grid-template-columns:1fr; }
+      .term-window { height:300px; }
+    }
+    @media (max-width:520px){
+      header.main-header{ padding:10px; height:64px; }
+      .site-title { display:none; }
+      .logo img{ height:36px; }
+    }
+
+    /* small styles for access form fields inside popup */
+    .popup .control { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+    .tiny { font-size:13px; color:#9fb7ff; }
+
+    /* notice bubble */
+    .notice { position: fixed; right: 12px; bottom: 88px; background: linear-gradient(90deg,#1b2838,#0b1220); padding:10px 12px; border-radius:10px; color:#bfe6ff; font-size:13px; box-shadow: 0 12px 30px rgba(0,0,0,0.6); border:1px solid rgba(255,255,255,0.03); z-index:1200; }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <header class="main-header" role="banner">
+    <div class="logo" aria-hidden="true">
+      <img alt="LOGO" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='44'><rect rx='8' width='160' height='44' fill='%230b2a4d'/><text x='16' y='28' font-family='Arial' font-size='18' fill='%23bfe6ff'>TRACKR</text></svg>">
+      <div class="site-title">Tracker Demo</div>
+    </div>
+
+    <div class="controls" title="Enable input">
+      <div style="font-size:13px;color:#bfe6ff;">Enable Input</div>
+      <label class="switch" title="Toggle input enable">
+        <input type="checkbox" id="masterSwitch" aria-label="Enable/disable input">
+        <span class="slider"></span>
+      </label>
+    </div>
+  </header>
+
+  <!-- Page content -->
+  <main class="container" role="main">
+    <!-- Form card -->
+    <section class="card" aria-labelledby="formTitle">
+      <h2 id="formTitle" style="margin-bottom:8px;color:#dff1ff;">Masukkan Nomor untuk Dilacak</h2>
+      <form id="trackForm" class="row" onsubmit="return false;">
+        <div class="field" style="flex: 1 1 220px;">
+          <label for="country">Pilih Negara</label>
+          <select id="country" required>
+            <option value="">-- Pilih Negara --</option>
+            <option value="+62" data-name="Indonesia">Indonesia (+62)</option>
+            <option value="+1" data-name="United States">United States (+1)</option>
+            <option value="+44" data-name="United Kingdom">United Kingdom (+44)</option>
+            <option value="+91" data-name="India">India (+91)</option>
+            <option value="+61" data-name="Australia">Australia (+61)</option>
+          </select>
+          <div class="hint">Negara wajib dipilih.</div>
+        </div>
+
+        <div class="field" style="flex: 1 1 220px;">
+          <label for="phone">Nomor Telepon</label>
+          <input type="tel" id="phone" placeholder="82123456789" required pattern="[0-9+ ]{6,20}">
+          <div class="hint">Isi tanpa spasi depan (kecuali kode negara ditentukan oleh dropdown).</div>
+        </div>
+
+        <div style="display:flex;align-items:flex-end;gap:8px;">
+          <button class="btn" id="submitBtn" type="submit">Submit</button>
+          <button type="button" class="btn ghost" id="resetBtn" style="background:#2b3946;">Reset</button>
+        </div>
+      </form>
+
+      <div style="margin-top:10px;">
+        <small id="traceInfo" class="tiny"></small>
+      </div>
+    </section>
+
+    <!-- Small menu grid -->
+    <section class="card">
+      <h3 style="margin-bottom:10px;color:#dff1ff;">Menu Cepat</h3>
+      <div class="grid" id="miniMenu">
+        <div class="menu" data-key="ppob"><div class="icon">🔌</div><div class="title">PPOB</div><div class="desc tiny">Pembayaran & isi pulsa</div></div>
+        <div class="menu" data-key="riwayat"><div class="icon">📜</div><div class="title">Riwayat</div><div class="desc tiny">Contoh riwayat</div></div>
+        <div class="menu" data-key="billing"><div class="icon">💳</div><div class="title">Billing</div><div class="desc tiny">Info tagihan</div></div>
+        <div class="menu" data-key="setting"><div class="icon">⚙️</div><div class="title">Setting</div><div class="desc tiny">Ubah kode akses</div></div>
+      </div>
+    </section>
+
+    <!-- Result area (hidden until submit) -->
+    <section class="card" id="resultSection" aria-live="polite" style="display:none;">
+      <h3 style="margin-bottom:8px;color:#dff1ff;">Hasil Pelacakan</h3>
+      <div class="result-card" id="resultCard">
+        <div class="inner result-blur" id="resultInner">
+          <div class="result-left">
+            <div class="result-item">
+              <div class="label">Informasi Perangkat</div>
+              <div><strong id="deviceName">-</strong></div>
+              <div class="hint" style="margin-top:6px;" id="deviceDetail">Tipe, OS, IMEI</div>
+            </div>
+
+            <div style="height:12px;"></div>
+
+            <div class="result-item">
+              <div class="label">Lokasi Terakhir</div>
+              <div id="locationText">-</div>
+            </div>
+
+            <div style="height:12px;"></div>
+
+            <div class="result-item">
+              <div class="label">Pesan Terbaru</div>
+              <div class="message" style="margin-top:8px;">
+                <div class="msg-thumb">IMG</div>
+                <div class="msg-body">
+                  <p id="lastMsgText">-</p>
+                  <div class="time" id="lastMsgTime">-</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="result-right" style="padding:10px; display:flex;flex-direction:column; gap:10px;">
+            <div class="result-item">
+              <div class="label">Riwayat Panggilan</div>
+              <div id="callHistory">
+                <div style="display:flex;justify-content:space-between;"><div>+62 812-3456-789</div><div class="time">05 Oct 2025, 14:12</div></div>
+                <div style="display:flex;justify-content:space-between;margin-top:8px;"><div>+62 811-2222-333</div><div class="time">03 Oct 2025, 09:40</div></div>
+              </div>
+            </div>
+
+            <div class="result-item">
+              <div class="label">Kontak</div>
+              <div id="contacts">
+                <div><strong>Ana</strong> — 0812xxxx</div>
+                <div><strong>Budi</strong> — 0813xxxx</div>
+              </div>
+            </div>
+
+            <div class="result-item">
+              <div class="label">Lampiran Gambar</div>
+              <div style="display:flex;gap:8px;margin-top:8px;">
+                <img id="msgImage" alt="gambar pesan" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='80'><rect width='100%' height='100%' fill='%23031a2b'/><text x='10' y='45' fill='%23bfe6ff' font-size='12'>Foto (contoh)</text></svg>" style="width:120px;border-radius:8px;border:1px solid rgba(255,255,255,0.03);">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- small controls -->
+        <div style="display:flex;gap:8px; margin-top:12px; justify-content:flex-end;">
+          <button class="btn ghost" id="unblurBtn">Kurangi Blur</button>
+          <button class="btn" id="downloadBtn">Download Data</button>
+          <a id="upgradeLink" class="btn" href="https://example.com" target="_blank" rel="noopener">Upgrade</a>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Terminal overlay -->
+  <div class="overlay" id="overlay">
+    <div class="terminal" role="dialog" aria-modal="true" aria-label="Terminal proses pelacakan">
+      <div class="topbar">
+        <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+        <div style="flex:1;"></div>
+        <div style="font-size:13px;color:#9fe4ff;">HACKER-TERM • v0.9</div>
+      </div>
+
+      <div class="term-window" id="termWindow" aria-live="polite"></div>
+
+      <div class="progress-wrap">
+        <div class="progress" aria-hidden="true">
+          <div class="bar" id="progressBar"></div>
+        </div>
+        <div style="min-width:70px;text-align:right;color:#9fd4ff;font-weight:700;" id="progressText">0%</div>
+      </div>
+
+      <div class="term-actions">
+        <button class="btn ghost" id="abortBtn">Abort</button>
+        <button class="btn" id="closeTermBtn" style="display:none;">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- generic popup -->
+  <div class="popup" id="popupInfo">
+    <button class="close" aria-label="Close popup" id="closePopup">✕</button>
+    <h3 id="popupTitle">Judul</h3>
+    <div id="popupContent" style="margin-top:8px;color:#bfe6ff;font-size:14px;"></div>
+
+    <!-- area for dynamic controls (like access code form) -->
+    <div id="popupControls"></div>
+  </div>
+
+  <!-- bottom navbar -->
+  <nav class="bottom-nav" role="navigation" aria-label="Bottom navigation">
+    <button data-popup="promo">Promo</button>
+    <button data-popup="garansi">Garansi</button>
+    <button data-popup="syarat">Syarat</button>
+    <button data-popup="bantuan">Bantuan</button>
+  </nav>
+
+  <!-- small notice -->
+  <div id="notice" class="notice" style="display:none;"></div>
+
+  <script>
+    // ---------- Elements ----------
+    const masterSwitch = document.getElementById('masterSwitch');
+    const phone = document.getElementById('phone');
+    const country = document.getElementById('country');
+    const submitBtn = document.getElementById('submitBtn');
+    const resetBtn = document.getElementById('resetBtn');
+
+    const overlay = document.getElementById('overlay');
+    const termWindow = document.getElementById('termWindow');
+    const progressBar = document.getElementById('progressBar');
+    const progressText = document.getElementById('progressText');
+    const abortBtn = document.getElementById('abortBtn');
+    const closeTermBtn = document.getElementById('closeTermBtn');
+
+    const resultSection = document.getElementById('resultSection');
+    const resultInner = document.getElementById('resultInner');
+    const deviceName = document.getElementById('deviceName');
+    const deviceDetail = document.getElementById('deviceDetail');
+    const locationText = document.getElementById('locationText');
+    const lastMsgText = document.getElementById('lastMsgText');
+    const lastMsgTime = document.getElementById('lastMsgTime');
+    const msgImage = document.getElementById('msgImage');
+    const callHistory = document.getElementById('callHistory');
+    const contacts = document.getElementById('contacts');
+    const unblurBtn = document.getElementById('unblurBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const upgradeLink = document.getElementById('upgradeLink');
+
+    const miniMenu = document.getElementById('miniMenu');
+    const popup = document.getElementById('popupInfo');
+    const popupTitle = document.getElementById('popupTitle');
+    const popupContent = document.getElementById('popupContent');
+    const popupControls = document.getElementById('popupControls');
+    const closePopup = document.getElementById('closePopup');
+    const bottomNav = document.querySelector('nav.bottom-nav');
+    const traceInfo = document.getElementById('traceInfo');
+    const notice = document.getElementById('notice');
+
+    // ---------- Demo configuration & storage keys ----------
+    const LS_ACCESS_KEY = 'demo_access_code';       // access code storage
+    const LS_LAST_TRACE = 'demo_last_trace_ts';     // last trace timestamp
+    const ACCESS_DEFAULT = '1234';                  // default access code (demo)
+    const LOCK_HOURS = 24;
+
+    // ---------- Initial setup ----------
+    // Ensure access code exists in localStorage
+    if (!localStorage.getItem(LS_ACCESS_KEY)) localStorage.setItem(LS_ACCESS_KEY, ACCESS_DEFAULT);
+
+    // Initialize inputs disabled until master switch enabled
+    phone.disabled = true;
+    submitBtn.disabled = true;
+    country.disabled = true;
+
+    // Check if tracing locked due to 24h rule
+    function checkTraceLock() {
+      const last = Number(localStorage.getItem(LS_LAST_TRACE) || 0);
+      if (!last) {
+        unlockMasterSwitchUI();
+        traceInfo.textContent = '';
+        return false;
+      }
+      const elapsed = Date.now() - last;
+      const ms24 = LOCK_HOURS * 3600 * 1000;
+      if (elapsed >= ms24) {
+        // unlock
+        localStorage.removeItem(LS_LAST_TRACE);
+        unlockMasterSwitchUI();
+        traceInfo.textContent = '';
+        return false;
+      } else {
+        // locked
+        lockMasterSwitchUI();
+        const remaining = ms24 - elapsed;
+        traceInfo.textContent = `Pelacakan telah dilakukan. Tombol switch terkunci selama ${LOCK_HOURS} jam. Sisa: ${formatMs(remaining)}.`;
+        // show small notice
+        showNotice(`Pelacakan terkunci. Sisa: ${formatMs(remaining)}.`);
+        startCountdown(remaining);
+        return true;
+      }
+    }
+
+    function lockMasterSwitchUI() {
+      masterSwitch.checked = true;
+      masterSwitch.disabled = true;
+      phone.disabled = true;
+      country.disabled = true;
+      submitBtn.disabled = true;
+    }
+    function unlockMasterSwitchUI() {
+      masterSwitch.disabled = false;
+      // leave switch off by default (user must enable)
+      phone.disabled = !masterSwitch.checked;
+      country.disabled = !masterSwitch.checked;
+      submitBtn.disabled = !masterSwitch.checked;
+    }
+
+    checkTraceLock();
+
+    // Master switch controls input availability
+    masterSwitch.addEventListener('change', () => {
+      const enabled = masterSwitch.checked;
+      phone.disabled = !enabled;
+      country.disabled = !enabled;
+      submitBtn.disabled = !enabled;
+      if (enabled) phone.focus();
+    });
+
+    // Reset form
+    resetBtn.addEventListener('click', () => {
+      document.getElementById('trackForm').reset();
+    });
+
+    // Mini menu click -> popup; Setting menu allows changing access code
+    miniMenu.addEventListener('click', (e) => {
+      const menu = e.target.closest('.menu');
+      if (!menu) return;
+      const key = menu.dataset.key;
+      if (key === 'setting') {
+        openChangeAccessPopup();
+      } else {
+        openPopup(menuInfo(key));
+      }
+    });
+
+    // bottom nav popup handlers
+    bottomNav.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const key = btn.dataset.popup;
+      openPopup(navInfo(key));
+    });
+
+    closePopup.addEventListener('click', () => {
+      popup.classList.remove('show');
+      popupControls.innerHTML = '';
+    });
+
+    // ---------- Submit / Terminal flow ----------
+    submitBtn.addEventListener('click', () => {
+      if (masterSwitch.disabled) {
+        alert('Tombol switch terkunci (24 jam) atau dinonaktifkan.');
+        return;
+      }
+      if (!masterSwitch.checked) {
+        alert('Switch belum diaktifkan. Aktifkan terlebih dahulu untuk menggunakan input.');
+        return;
+      }
+      if (!country.value) {
+        alert('Pilih negara terlebih dahulu.');
+        country.focus();
+        return;
+      }
+      if (!phone.value || phone.value.trim().length < 6) {
+        alert('Masukkan nomor yang valid (minimal 6 digit).');
+        phone.focus();
+        return;
+      }
+      const displayNum = `${country.value} ${phone.value.trim()}`;
+      startTerminalProcess(displayNum);
+    });
+
+    // abort / close terminal
+    let processAbort = false;
+    abortBtn.addEventListener('click', () => {
+      processAbort = true;
+      appendTerm(">> Proses dibatalkan oleh pengguna.", "note");
+      progressBar.style.width = "0%";
+      progressText.textContent = "0%";
+      setTimeout(() => {
+        overlay.classList.remove('show');
+      }, 800);
+    });
+    closeTermBtn.addEventListener('click', () => {
+      overlay.classList.remove('show');
+      closeTermBtn.style.display = 'none';
+      termWindow.innerHTML = "";
+    });
+
+    // unblur / download now guarded by access-code popup
+    unblurBtn.addEventListener('click', () => {
+      openAccessPopup({action:'unblur'});
+    });
+
+    downloadBtn.addEventListener('click', () => {
+      openAccessPopup({action:'download'});
+    });
+
+    // Upgrade link: can point anywhere (already set to example.com)
+    // (no special handling needed)
+
+    // ---------- Terminal simulation ----------
+    function appendTerm(text, cls) {
+      const line = document.createElement('div');
+      line.className = 'term-line' + (cls ? ' ' + cls : '');
+      line.textContent = text;
+      termWindow.appendChild(line);
+      termWindow.scrollTop = termWindow.scrollHeight;
+    }
+
+    async function startTerminalProcess(targetNumber) {
+      processAbort = false;
+      termWindow.innerHTML = "";
+      progressBar.style.width = "0%";
+      progressText.textContent = "0%";
+      overlay.classList.add('show');
+      closeTermBtn.style.display = "none";
+
+      appendTerm(`Initializing trace for ${targetNumber} ...`, 'note');
+      await sleep(700);
+      appendTerm(`> Validating number format...`);
+      await stageProgress(12, 700);
+      if (processAbort) return;
+
+      appendTerm('> Checking country prefix and operator...');
+      await stageProgress(22, 800);
+      if (processAbort) return;
+
+      appendTerm('> Connecting to simulated network endpoints [*] ...');
+      await stageProgress(38, 900);
+      if (processAbort) return;
+
+      appendTerm('> Performing database lookup: subscribers / devices ...');
+      await stageProgress(55, 1200);
+      if (processAbort) return;
+
+      appendTerm('> Running cross-checks: message logs, call records, geolocation heuristics...');
+      await stageProgress(72, 1400);
+      if (processAbort) return;
+
+      appendTerm('> Decrypting metadata packets (simulated) ...');
+      await stageProgress(86, 1100);
+      if (processAbort) return;
+
+      appendTerm('> Compiling result set and sanitizing output...');
+      await stageProgress(96, 900);
+      if (processAbort) return;
+
+      appendTerm('[OK] Process complete. Rendering results...', 'note');
+      await stageProgress(100, 400);
+      if (processAbort) return;
+
+      overlay.classList.remove('show');
+      closeTermBtn.style.display = "none";
+
+      // show results and set last-trace timestamp => lock for 24h
+      showResults(targetNumber);
+      const now = Date.now();
+      localStorage.setItem(LS_LAST_TRACE, String(now));
+      checkTraceLock(); // re-check to lock UI
+    }
+
+    function sleep(ms) { return new Promise(res => setTimeout(res, ms)); }
+
+    async function stageProgress(targetPercent, duration) {
+      const startText = progressBar.style.width || '0%';
+      const start = parseInt(startText) || 0;
+      const range = targetPercent - start;
+      const steps = Math.max(6, Math.floor(range / 2));
+      for (let i=1;i<=steps;i++){
+        if (processAbort) return;
+        const perc = Math.round(start + (range * (i/steps)));
+        progressBar.style.width = perc + '%';
+        progressText.textContent = perc + '%';
+        if (Math.random() > 0.4) appendTerm(randomTermLine());
+        await sleep(Math.max(50, Math.floor(duration/steps)));
+      }
+      progressBar.style.width = targetPercent + '%';
+      progressText.textContent = targetPercent + '%';
+    }
+
+    function randomTermLine(){
+      const lines = [
+        "-> resolving host 192.168.0." + rand(10,220),
+        "-> query: SELECT * FROM devices WHERE msisdn=?",
+        "-> packet 0x" + Math.floor(Math.random()*0xfffff).toString(16),
+        "-> comparing hash signatures...",
+        "-> latency sample: " + rand(12,254) + "ms",
+        "-> running heuristic model v2.1",
+        "-> cache hit /node-07",
+        "-> verifying timestamp " + new Date().toISOString(),
+        "-> reading segment " + rand(1,99) + "/1024"
+      ];
+      return lines[Math.floor(Math.random()*lines.length)];
+    }
+    function rand(a,b){ return Math.floor(Math.random()*(b-a+1))+a; }
+
+    // ---------- Show fake results (blurred) ----------
+    function showResults(number) {
+      const sample = {
+        number,
+        device: "Xiaomi Redmi Note 12",
+        deviceDetail: "Android 13 • IMEI: 356789012345678",
+        location: "Jakarta Selatan, Indonesia (approx) • 06 Oct 2025, 16:22 WIB",
+        lastMessage: "Hey, udah sampe? Kita meeting jam 5 ya.",
+        lastMessageTime: "06 Oct 2025, 16:15",
+        callLogs: [
+          {num:"+62 812-3456-789", time:"05 Oct 2025, 14:12", type:"out"},
+          {num:"+62 811-2222-333", time:"03 Oct 2025, 09:40", type:"in"}
+        ],
+        contacts: [
+          {name:"Ana", phone:"+62 812-xxxx"},
+          {name:"Budi", phone:"+62 813-xxxx"}
+        ],
+        imageDataUri: msgImage.src
+      };
+
+      deviceName.textContent = sample.device;
+      deviceDetail.textContent = sample.deviceDetail;
+      locationText.textContent = sample.location;
+      lastMsgText.textContent = sample.lastMessage;
+      lastMsgTime.textContent = sample.lastMessageTime;
+      msgImage.src = sample.imageDataUri;
+
+      callHistory.innerHTML = "";
+      sample.callLogs.forEach(l => {
+        const d = document.createElement('div');
+        d.style.display = "flex"; d.style.justifyContent = "space-between"; d.style.marginTop = "6px";
+        d.innerHTML = `<div>${escapeHtml(l.num)}</div><div class="time">${escapeHtml(l.time)}</div>`;
+        callHistory.appendChild(d);
+      });
+
+      contacts.innerHTML = "";
+      sample.contacts.forEach(c=>{
+        const e = document.createElement('div');
+        e.innerHTML = `<strong>${escapeHtml(c.name)}</strong> — ${escapeHtml(c.phone)}`;
+        contacts.appendChild(e);
+      });
+
+      resultSection.style.display = 'block';
+      resultInner.classList.add('result-blur'); // ensure blurred by default
+      unblurBtn.textContent = "Kurangi Blur";
+      setTimeout(()=> resultSection.scrollIntoView({behavior:'smooth'}), 200);
+    }
+
+    // ---------- Popup helpers ----------
+    function openPopup(info) {
+      popupTitle.textContent = info.title;
+      popupContent.textContent = info.content;
+      popupControls.innerHTML = '';
+      popup.classList.add('show');
+    }
+
+    function menuInfo(key){
+      switch(key){
+        case 'ppob':
+          return {title:'PPOB', content:'PPOB (Payment Point Online Bank) — Layanan isi pulsa, bayar listrik, PDAM. Fitur demo: tidak melakukan transaksi nyata.'};
+        case 'riwayat':
+          return {title:'Riwayat', content:'Riwayat menampilkan contoh riwayat panggilan dan pesan sesuai data yang dikumpulkan (demo).'};
+        case 'billing':
+          return {title:'Billing', content:'Informasi tagihan dan invoice. Di demo ini hanya menampilkan contoh format.'};
+        default:
+          return {title:'Info', content:'Informasi tidak tersedia.'};
+      }
+    }
+    function navInfo(key){
+      switch(key){
+        case 'promo':
+          return {title:'Promo', content:'Promo: Diskon 10% untuk layanan premium (hanya ilustrasi).'};
+        case 'garansi':
+          return {title:'Garansi', content:'Garansi: Layanan demo tidak menyediakan garansi; sistem hanyalah contoh presentasi.'};
+        case 'syarat':
+          return {title:'Syarat', content:'Syarat & Ketentuan: Data yang ditampilkan adalah contoh. Dilarang menggunakan untuk tindakan ilegal.'};
+        case 'bantuan':
+          return {title:'Bantuan', content:'Bantuan: Hubungi tim support demo@contoh.local (hanya contoh).'};
+        default:
+          return {title:'Info', content:'Informasi tidak tersedia.'};
+      }
+    }
+
+    // ---------- Access-code popup & logic ----------
+    // Opens popup asking for access code. options.action: 'unblur'|'download'
+    function openAccessPopup(options = {}) {
+      popupTitle.textContent = (options.action === 'download') ? 'Kode Akses untuk Download' : 'Masukkan Kode Akses';
+      popupContent.textContent = (options.action === 'download') ? 'Masukkan kode akses untuk mengunduh data.' : 'Masukkan kode akses untuk membuka blur.';
+      popupControls.innerHTML = `
+        <div class="control">
+          <input id="accessInput" placeholder="Kode akses" style="padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:rgba(255,255,255,0.02);color:#e7f0ff;">
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
+            <button id="accessCancel" class="btn ghost">Batal</button>
+            <button id="accessSubmit" class="btn">Submit</button>
+          </div>
+          <div id="accessMsg" class="tiny" style="margin-top:8px;color:#ffb3b3;"></div>
+        </div>
+      `;
+      popup.classList.add('show');
+
+      const accessInput = document.getElementById('accessInput');
+      const accessSubmit = document.getElementById('accessSubmit');
+      const accessCancel = document.getElementById('accessCancel');
+      const accessMsg = document.getElementById('accessMsg');
+
+      accessCancel.addEventListener('click', () => { popup.classList.remove('show'); popupControls.innerHTML=''; });
+      accessSubmit.addEventListener('click', () => {
+        const code = (localStorage.getItem(LS_ACCESS_KEY) || ACCESS_DEFAULT);
+        if (accessInput.value === String(code)) {
+          accessMsg.style.color = '#9ffea4';
+          accessMsg.textContent = 'Kode benar. Memproses...';
+          setTimeout(() => {
+            popup.classList.remove('show');
+            popupControls.innerHTML = '';
+            if (options.action === 'unblur') toggleBlur(true); // unlock/unblur
+            else if (options.action === 'download') performDownload();
+          }, 400);
+        } else {
+          accessMsg.style.color = '#ffb3b3';
+          accessMsg.textContent = 'Kode salah. Coba lagi.';
+        }
+      });
+
+      accessInput.focus();
+    }
+
+    // Toggle blur: if force=true then remove blur; else toggle based on current
+    function toggleBlur(force=false) {
+      const isBlurred = resultInner.classList.contains('result-blur');
+      if (force) {
+        resultInner.classList.remove('result-blur');
+        unblurBtn.textContent = "Blur Kembali";
+      } else {
+        if (isBlurred) {
+          resultInner.classList.remove('result-blur');
+          unblurBtn.textContent = "Blur Kembali";
+        } else {
+          resultInner.classList.add('result-blur');
+          unblurBtn.textContent = "Kurangi Blur";
+        }
+      }
+    }
+
+    // perform download (called after correct code)
+    function performDownload() {
+      const data = collectResultData();
+      const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'tracking-result.json'; document.body.appendChild(a); a.click();
+      a.remove(); URL.revokeObjectURL(url);
+      showNotice('Unduhan dimulai.');
+    }
+
+    // ---------- Change access code popup (requires current code) ----------
+    function openChangeAccessPopup() {
+      popupTitle.textContent = 'Ubah Kode Akses';
+      popupContent.textContent = 'Masukkan kode lama, lalu masukkan kode baru.';
+      popupControls.innerHTML = `
+        <div class="control">
+          <input id="oldCode" placeholder="Kode lama" style="padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:rgba(255,255,255,0.02);color:#e7f0ff;">
+          <input id="newCode" placeholder="Kode baru" style="padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:rgba(255,255,255,0.02);color:#e7f0ff;">
+          <input id="newCodeConfirm" placeholder="Konfirmasi kode baru" style="padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:rgba(255,255,255,0.02);color:#e7f0ff;">
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
+            <button id="chgCancel" class="btn ghost">Batal</button>
+            <button id="chgSubmit" class="btn">Ubah</button>
+          </div>
+          <div id="chgMsg" class="tiny" style="margin-top:8px;color:#ffb3b3;"></div>
+        </div>
+      `;
+      popup.classList.add('show');
+
+      const oldCode = document.getElementById('oldCode');
+      const newCode = document.getElementById('newCode');
+      const confirm = document.getElementById('newCodeConfirm');
+      const chgSubmit = document.getElementById('chgSubmit');
+      const chgCancel = document.getElementById('chgCancel');
+      const chgMsg = document.getElementById('chgMsg');
+
+      chgCancel.addEventListener('click', () => { popup.classList.remove('show'); popupControls.innerHTML=''; });
+      chgSubmit.addEventListener('click', () => {
+        const stored = localStorage.getItem(LS_ACCESS_KEY) || ACCESS_DEFAULT;
+        if (oldCode.value !== stored) {
+          chgMsg.style.color = '#ffb3b3'; chgMsg.textContent = 'Kode lama salah.';
+          return;
+        }
+        if (!newCode.value || newCode.value.length < 3) {
+          chgMsg.style.color = '#ffb3b3'; chgMsg.textContent = 'Kode baru minimal 3 karakter.';
+          return;
+        }
+        if (newCode.value !== confirm.value) {
+          chgMsg.style.color = '#ffb3b3'; chgMsg.textContent = 'Konfirmasi tidak cocok.';
+          return;
+        }
+        localStorage.setItem(LS_ACCESS_KEY, newCode.value);
+        chgMsg.style.color = '#9ffea4'; chgMsg.textContent = 'Kode berhasil diubah.';
+        setTimeout(()=> { popup.classList.remove('show'); popupControls.innerHTML=''; }, 700);
+      });
+    }
+
+    // ---------- Utilities ----------
+    function escapeHtml(str){
+      if (!str) return str;
+      return String(str).replace(/[&<>"']/g, function(s){
+        return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[s];
+      });
+    }
+
+    function collectResultData(){
+      return {
+        exportedAt: new Date().toISOString(),
+        device: deviceName.textContent,
+        deviceDetail: deviceDetail.textContent,
+        location: locationText.textContent,
+        lastMessage: lastMsgText.textContent,
+        lastMessageTime: lastMsgTime.textContent,
+      };
+    }
+
+    function formatMs(ms){
+      const s = Math.floor(ms/1000);
+      const h = Math.floor(s/3600); const m = Math.floor((s%3600)/60); const sec = s%60;
+      return `${h}h ${m}m ${sec}s`;
+    }
+
+    // small visible notice helper
+    let noticeTimeout = null;
+    function showNotice(text, duration=4000){
+      if (!notice) return;
+      notice.textContent = text;
+      notice.style.display = 'block';
+      clearTimeout(noticeTimeout);
+      noticeTimeout = setTimeout(()=> { notice.style.display='none'; }, duration);
+    }
+
+    // countdown to update trace lock text every second
+    let countdownInterval = null;
+    function startCountdown(remainingMs) {
+      clearInterval(countdownInterval);
+      let rem = remainingMs;
+      countdownInterval = setInterval(() => {
+        rem -= 1000;
+        if (rem <= 0) {
+          clearInterval(countdownInterval);
+          localStorage.removeItem(LS_LAST_TRACE);
+          checkTraceLock();
+          return;
+        }
+        traceInfo.textContent = `Pelacakan telah dilakukan. Tombol switch terkunci selama ${LOCK_HOURS} jam. Sisa: ${formatMs(rem)}.`;
+      }, 1000);
+    }
+
+    // ---------- Accessibility: close popup on Esc ----------
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        popup.classList.remove('show');
+        popupControls.innerHTML = '';
+        overlay.classList.remove('show');
+      }
+    });
+
+    // ---------- Safe demo notice shown on load ----------
+    (function showInitialNotice(){
+      showNotice('PERINGATAN !! Semua data bersifat rahasia. tidak untuk penggunaan rutinitas.', 7000);
+    })();
+
+    // Expose nothing to console otherwise
+  </script>
+</body>
+</html>
